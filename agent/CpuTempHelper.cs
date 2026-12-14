@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -11,6 +12,31 @@ namespace PcAgent
     class CpuTempHelper
     {
         static volatile bool running = true;
+
+        // LibreHardwareMonitorLib 0.9.6 reads CPU registers through the PawnIO driver, which is installed
+        // separately (winget install namazso.PawnIO). The helper ships no kernel driver of its own.
+        const string PawnIoDevice = @"\\?\GLOBALROOT\Device\PawnIO";
+        const uint GENERIC_READ = 0x80000000;
+        const uint GENERIC_WRITE = 0x40000000;
+        const uint FILE_SHARE_READ = 0x1;
+        const uint FILE_SHARE_WRITE = 0x2;
+        const uint OPEN_EXISTING = 3;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+            string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+        // Without the driver the library does not fail: its reads return zeros, which on Intel would turn
+        // into a fake reading of TjMax. So check for the device before opening the library.
+        static bool IsPawnIoAvailable()
+        {
+            using (var handle = CreateFileW(PawnIoDevice, GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero))
+            {
+                return !handle.IsInvalid;
+            }
+        }
 
         static bool IsAdministrator()
         {
@@ -33,6 +59,12 @@ namespace PcAgent
             if (!IsAdministrator())
             {
                 Console.WriteLine("CpuTempHelper yeu cau quyen Administrator.");
+                return 0;
+            }
+
+            if (!IsPawnIoAvailable())
+            {
+                Console.WriteLine("Chua cai driver PawnIO. Cai bang: winget install namazso.PawnIO");
                 return 0;
             }
 

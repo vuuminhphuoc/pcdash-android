@@ -3,6 +3,10 @@
 What changed in each release. Host and remote version numbers are in the release notes; the apps update
 themselves from the host phone.
 
+## Unreleased
+
+- **CPU temperature helper without WinRing0**: the optional `CpuTempHelper` used LibreHardwareMonitorLib 0.9.3, which extracts the WinRing0 driver (`CpuTempHelper.sys`, kernel service `R0CpuTempHelper`). Windows Defender flags that driver as `VulnerableDriver:WinNT/Winring0`, and it came back at every logon. The helper now uses LibreHardwareMonitorLib 0.9.6, which reads the CPU through the signed PawnIO driver and carries no driver of its own. Install PawnIO once (`winget install namazso.PawnIO`), then run `install-cputemp-task.ps1` again: it removes the old driver service and `.sys` file (restart Windows if it says the file is still in use). Without PawnIO the helper exits instead of reporting a temperature. The helper is now x64 only, runs without a console window (the logon task starts it in your session), and ships with the libraries LibreHardwareMonitorLib 0.9.6 needs, each pinned by SHA-256 in `agent/cputemp-files.psd1`.
+
 ## 1.3.0 (host 1.30, remote 1.28, PcAgent 1.3.0, PCDash Remote for Windows 1.3.0)
 
 - **PCDash Remote for Windows** (`pcdash-remote-windows-*.zip`, one `.exe`): the remote for a Windows PC. A tray icon opens a page on `127.0.0.1` with the Control, Monitor (PC and home phone), Quota and Log screens, a PC switcher when the host has several PCs, and English / Vietnamese. It has its own Tailscale node (sign in from the page, no Tailscale app needed) and pairs with the home phone the same way the Android remote does (same SRP-6a handshake, checked against the Java host in `scripts/test-winremote.ps1`). Only the routes the Android remote uses are forwarded to the home phone. "Start with Windows" is in the tray menu, off by default.

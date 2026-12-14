@@ -15,8 +15,9 @@ if (-not $OutDir) { $OutDir = Join-Path $repoRoot "dist" }
 $hostApk = Join-Path $repoRoot "app\build\pcdash-signed.apk"
 $remoteApk = Join-Path $repoRoot "remote\build\pcdash-remote-signed.apk"
 $agentBuild = Join-Path $repoRoot "agent\build"
-$agentBinaries = @("PcAgent.exe", "CpuTempHelper.exe", "LibreHardwareMonitorLib.dll")
-$agentScripts = @("install.bat", "install.ps1", "uninstall.ps1", "show-qr.bat", "install-cputemp-task.ps1")
+$cpuTempManifest = Import-PowerShellDataFile (Join-Path $repoRoot "agent\cputemp-files.psd1")
+$agentBinaries = @("PcAgent.exe", "CpuTempHelper.exe", "CpuTempHelper.exe.config") + @($cpuTempManifest.Packages | ForEach-Object { Split-Path $_.Entry -Leaf })
+$agentScripts = @("install.bat", "install.ps1", "uninstall.ps1", "show-qr.bat", "install-cputemp-task.ps1", "cputemp-files.psd1")
 
 $winRemoteExe = Join-Path $repoRoot "winremote\build\PCDashRemote.exe"
 
@@ -33,7 +34,7 @@ Copy-Item $hostApk $hostOut
 Copy-Item $remoteApk $remoteOut
 
 # The installers look for PcAgent.exe next to them or in build\, and install-cputemp-task.ps1
-# reads CpuTempHelper.exe and the LibreHardwareMonitor DLL from build\.
+# reads CpuTempHelper.exe, its .config and the LibreHardwareMonitor DLLs from build\.
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("pcdash-agent-" + [guid]::NewGuid().ToString("N"))
 $stageAgent = Join-Path $stage "pcdash-agent"
 New-Item -ItemType Directory -Path (Join-Path $stageAgent "build") -Force | Out-Null

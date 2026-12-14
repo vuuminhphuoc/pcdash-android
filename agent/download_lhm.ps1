@@ -3,68 +3,65 @@ param(
     [string]$TargetDir
 )
 
+# Fetches LibreHardwareMonitorLib and the libraries it needs from NuGet into tools\lhm\, checking the
+# SHA-256 of every package and every extracted DLL against agent\cputemp-files.psd1.
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 if (-not $TargetDir) {
     $TargetDir = Join-Path $repoRoot "tools\lhm"
 }
-
-$pkgVersion = "0.9.3"
-$pkgUrl = "https://api.nuget.org/v3-flatcontainer/librehardwaremonitorlib/$pkgVersion/librehardwaremonitorlib.$pkgVersion.nupkg"
-$expectedPkgSha256 = "CB4CF5C1269335E81B977FA844C7CA32604E4325258F60760001E9496704604A"
-$expectedDllSha256 = "A24C7CBB3D6CA12950E570FBAD82778A87C87311CDE6218914A283A2C0A04E19"
-
 if (-not (Test-Path $TargetDir)) {
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 }
 
-$targetDll = Join-Path $TargetDir "LibreHardwareMonitorLib.dll"
-if (Test-Path $targetDll) {
-    $currentHash = (Get-FileHash -Path $targetDll -Algorithm SHA256).Hash
-    if ($currentHash -eq $expectedDllSha256) {
-        Write-Host "LibreHardwareMonitorLib.dll verified at $targetDll"
-        return $targetDll
-    }
-}
+$manifest = Import-PowerShellDataFile (Join-Path $PSScriptRoot "cputemp-files.psd1")
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12 -bor [System.Net.SecurityProtocolType]::Tls13
 
-Write-Host "Downloading LibreHardwareMonitorLib $pkgVersion from NuGet..."
-$tempPkg = Join-Path $env:TEMP "lhm_$pkgVersion.nupkg"
+# The 0.9.3 DLL carried the WinRing0 driver; drop it if an older download is still here.
+$keep = @($manifest.Packages | ForEach-Object { Split-Path $_.Entry -Leaf })
+Get-ChildItem $TargetDir -Filter *.dll -ErrorAction SilentlyContinue | Where-Object { $keep -notcontains $_.Name } | Remove-Item -Force
 
-try {
-    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12 -bor [System.Net.SecurityProtocolType]::Tls13
-    Invoke-WebRequest -Uri $pkgUrl -OutFile $tempPkg -UseBasicParsing
-
-    $actualPkgHash = (Get-FileHash -Path $tempPkg -Algorithm SHA256).Hash
-    if ($actualPkgHash -ne $expectedPkgSha256) {
-        throw "NuGet package hash mismatch! Expected: $expectedPkgSha256, got: $actualPkgHash"
+foreach ($p in $manifest.Packages) {
+    $dllName = Split-Path $p.Entry -Leaf
+    $targetDll = Join-Path $TargetDir $dllName
+    if ((Test-Path $targetDll) -and (Get-FileHash $targetDll -Algorithm SHA256).Hash -eq $p.DllSha256) {
+        continue
     }
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($tempPkg)
+    $idLower = $p.Id.ToLowerInvariant()
+    $pkgUrl = "https://api.nuget.org/v3-flatcontainer/$idLower/$($p.Version)/$idLower.$($p.Version).nupkg"
+    $tempPkg = Join-Path $env:TEMP ("lhm-" + [guid]::NewGuid().ToString("N") + ".nupkg")
+    Write-Host "Downloading $($p.Id) $($p.Version) from NuGet..."
     try {
-        $entry = $zip.GetEntry("lib/net472/LibreHardwareMonitorLib.dll")
-        if (-not $entry) {
-            throw "lib/net472/LibreHardwareMonitorLib.dll not found in NuGet package"
+        Invoke-WebRequest -Uri $pkgUrl -OutFile $tempPkg -UseBasicParsing
+        $pkgHash = (Get-FileHash -Path $tempPkg -Algorithm SHA256).Hash
+        if ($pkgHash -ne $p.PackageSha256) {
+            throw "$($p.Id) $($p.Version): package hash mismatch. Expected $($p.PackageSha256), got $pkgHash"
         }
-        $tempDll = Join-Path $TargetDir "LibreHardwareMonitorLib.dll.tmp"
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tempDll, $true)
-        $actualDllHash = (Get-FileHash -Path $tempDll -Algorithm SHA256).Hash
-        if ($actualDllHash -ne $expectedDllSha256) {
-            Remove-Item $tempDll -Force
-            throw "Extracted DLL hash mismatch! Expected: $expectedDllSha256, got: $actualDllHash"
+
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($tempPkg)
+        try {
+            $entry = $zip.GetEntry($p.Entry)
+            if (-not $entry) { throw "$($p.Entry) not found in $($p.Id) $($p.Version)" }
+            $tempDll = "$targetDll.tmp"
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $tempDll, $true)
+            $dllHash = (Get-FileHash -Path $tempDll -Algorithm SHA256).Hash
+            if ($dllHash -ne $p.DllSha256) {
+                Remove-Item $tempDll -Force
+                throw "${dllName}: hash mismatch. Expected $($p.DllSha256), got $dllHash"
+            }
+            Move-Item -Path $tempDll -Destination $targetDll -Force
         }
-        Move-Item -Path $tempDll -Destination $targetDll -Force
+        finally {
+            $zip.Dispose()
+        }
     }
     finally {
-        $zip.Dispose()
-    }
-    Write-Host "OK: LibreHardwareMonitorLib.dll saved to $targetDll"
-}
-finally {
-    if (Test-Path $tempPkg) {
         Remove-Item $tempPkg -Force -ErrorAction SilentlyContinue
     }
 }
 
-return $targetDll
+Write-Host "OK: CPU temperature helper libraries verified in $TargetDir"
+return $TargetDir
