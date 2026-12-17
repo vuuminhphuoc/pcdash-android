@@ -1136,6 +1136,7 @@ func Stop() error {
 		refreshCancel()
 		refreshCancel = nil
 	}
+	mcpOnTailnetDown()
 	var firstErr error
 	if ln != nil {
 		if err := ln.Close(); err != nil && firstErr == nil {
@@ -1553,6 +1554,7 @@ func applyStatus(ctx context.Context, srv *tsnet.Server, backendState string, au
 					activeListener = hostLn
 					lifecycleMu.Unlock()
 					go hostForwardLoop(srv, hostLn, cfg.LocalPort)
+					mcpOnTailnetUp(srv)
 				}()
 			}
 
@@ -1817,4 +1819,36 @@ func PcnetState() (ret *C.char) {
 	jsonStr := pcnetStateInternal()
 	return C.CString(jsonStr)
 }
+// PcnetMcpConfigure turns "Let Claude control" on or off. secret is the path secret of the connector URL,
+// token the device token of the "Claude" remote device, localPort the host API port (8091). Returns 0 or -1.
+//
+//export PcnetMcpConfigure
+func PcnetMcpConfigure(cEnabled C.int, cSecret, cToken *C.char, cLocalPort C.int) (ret C.int) {
+	defer func() {
+		if r := recover(); r != nil {
+			setLastError(fmt.Sprintf("panic in PcnetMcpConfigure: %v", r))
+			ret = -1
+		}
+	}()
+	err := mcpConfigure(mcpSettings{Enabled: cEnabled != 0, Secret: C.GoString(cSecret),
+		Token: C.GoString(cToken), LocalPort: int(cLocalPort)})
+	if err != nil {
+		setLastError(err.Error())
+		return -1
+	}
+	return 0
+}
+
+// PcnetMcpState returns {"state":"off|waiting|starting|on|error","host":"<node>.ts.net","error":""}.
+//
+//export PcnetMcpState
+func PcnetMcpState() (ret *C.char) {
+	defer func() {
+		if r := recover(); r != nil {
+			ret = C.CString(`{"state":"error","host":"","error":"panic in PcnetMcpState"}`)
+		}
+	}()
+	return C.CString(mcpStateJSON())
+}
+
 func main() {}

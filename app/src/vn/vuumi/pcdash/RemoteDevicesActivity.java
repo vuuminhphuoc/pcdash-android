@@ -8,6 +8,8 @@ import vn.vuumi.pcdash.ui.DialogStyle;
 import vn.vuumi.pcdash.ui.SystemBarInsets;
 import vn.vuumi.pcdash.i18n.L10n;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -25,6 +27,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PersistableBundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -48,6 +51,7 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private RemoteHostController remoteController;
+    private ClaudeAccess claudeAccess;
     private boolean isBound = false;
     private PairingManager.PairingCode activeCode = null;
 
@@ -65,6 +69,16 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
     private LinearLayout commandLogContainer;
     private Button clearLogButton;
     private TextView statusHeaderView;
+
+    // "Let Claude control"
+    private TextView claudeStatusView;
+    private TextView claudeUrlView;
+    private Button claudeToggleBtn;
+    private Button claudeCopyBtn;
+    private Button claudeRotateBtn;
+    private String claudeUrl;
+    private boolean claudeEnabled;
+    private boolean claudeBusy;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -94,6 +108,7 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
         if (service instanceof DashService.LocalBinder) {
             DashService.LocalBinder binder = (DashService.LocalBinder) service;
             remoteController = binder.getRemoteHostController();
+            claudeAccess = binder.getClaudeAccess();
             statusHeaderView.setText(remoteController != null
                     ? L10n.t("Host service ready", "Dịch vụ host sẵn sàng")
                     : L10n.t("Host service unavailable", "Dịch vụ host không khả dụng"));
@@ -119,6 +134,16 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
             cancelPairing();
         } else if (v == clearLogButton) {
             confirmClearCommandLog();
+        } else if (v == claudeToggleBtn) {
+            if (claudeEnabled) {
+                setClaudeAccess(false);
+            } else {
+                confirmEnableClaude();
+            }
+        } else if (v == claudeCopyBtn) {
+            copyClaudeUrl();
+        } else if (v == claudeRotateBtn) {
+            confirmRotateClaude();
         }
     }
 
@@ -194,6 +219,8 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
         tailscaleCard.addView(tailscaleLoginBtn);
 
         root.addView(tailscaleCard);
+
+        root.addView(buildClaudeCard());
 
         // Pairing code box (hidden until L10n.t("Add device", "Thêm thiết bị") is pressed)
         pairingCodeCard = new LinearLayout(this);
@@ -399,11 +426,14 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
                         ? remoteController.listDevices()
                         : null;
                 final String lanIp = activeCode != null ? LanAddressPolicy.pairingAddress() : null;
+                final ClaudeAccess access = claudeAccess;
+                final ClaudeAccess.Status claude = access != null ? access.status() : null;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         applyViewStateWithTailnet(devs, tsState);
                         showPairingQr(lanIp);
+                        applyClaudeStatus(claude);
                     }
                 });
             }
@@ -678,6 +708,229 @@ public class RemoteDevicesActivity extends Activity implements ServiceConnection
                 }
             }
         }).start();
+    }
+
+    private LinearLayout buildClaudeCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        styleCard(card);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(12));
+        card.setLayoutParams(lp);
+
+        TextView t = new TextView(this);
+        t.setText(L10n.t("LET CLAUDE CONTROL", "CHO CLAUDE ĐIỀU KHIỂN"));
+        t.setTextSize(13);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Color.rgb(230, 237, 243));
+        t.setPadding(0, 0, 0, dp(6));
+        card.addView(t);
+
+        TextView about = new TextView(this);
+        about.setText(L10n.t("Ask Claude to turn the PC on, check it or run the same commands as PCDash Remote. Shut down, restart, sign out and hibernate wait for your OK in the chat.",
+                "Nhờ Claude mở PC, xem tình trạng hoặc chạy các lệnh như PCDash Remote. Tắt máy, khởi động lại, đăng xuất và ngủ đông đều chờ bạn đồng ý trong khung chat."));
+        about.setTextSize(12);
+        about.setTextColor(Color.rgb(139, 148, 158));
+        about.setPadding(0, 0, 0, dp(8));
+        card.addView(about);
+
+        claudeStatusView = new TextView(this);
+        claudeStatusView.setText(L10n.t("Off", "Đang tắt"));
+        claudeStatusView.setTextSize(13);
+        claudeStatusView.setTextColor(Color.rgb(139, 148, 158));
+        card.addView(claudeStatusView);
+
+        claudeUrlView = new TextView(this);
+        claudeUrlView.setTextSize(12);
+        claudeUrlView.setTypeface(Typeface.MONOSPACE);
+        claudeUrlView.setTextColor(Color.rgb(88, 166, 255));
+        claudeUrlView.setPadding(0, dp(8), 0, dp(4));
+        claudeUrlView.setVisibility(View.GONE);
+        card.addView(claudeUrlView);
+
+        claudeToggleBtn = makeStyledButton(L10n.t("Turn on", "Bật"), Color.rgb(27, 102, 42), 0, Color.WHITE);
+        card.addView(claudeToggleBtn);
+        claudeCopyBtn = makeStyledButton(L10n.t("Copy address", "Sao chép địa chỉ"), Color.rgb(26, 84, 176), 0, Color.WHITE);
+        claudeCopyBtn.setVisibility(View.GONE);
+        card.addView(claudeCopyBtn);
+        claudeRotateBtn = makeStyledButton(L10n.t("Change address", "Đổi địa chỉ"), Color.rgb(33, 38, 45), Color.rgb(48, 54, 61), Color.rgb(201, 209, 217));
+        claudeRotateBtn.setVisibility(View.GONE);
+        card.addView(claudeRotateBtn);
+        return card;
+    }
+
+    private void applyClaudeStatus(ClaudeAccess.Status st) {
+        if (claudeStatusView == null) return;
+        if (claudeAccess == null || st == null) {
+            claudeStatusView.setText(L10n.t("Not available until the host service has started", "Chưa dùng được, dịch vụ host chưa khởi động xong"));
+            claudeStatusView.setTextColor(Color.rgb(139, 148, 158));
+            claudeToggleBtn.setEnabled(false);
+            claudeCopyBtn.setVisibility(View.GONE);
+            claudeRotateBtn.setVisibility(View.GONE);
+            claudeUrlView.setVisibility(View.GONE);
+            return;
+        }
+        claudeEnabled = st.enabled;
+        claudeUrl = st.url;
+        claudeToggleBtn.setEnabled(!claudeBusy);
+        claudeToggleBtn.setText(st.enabled ? L10n.t("Turn off", "Tắt") : L10n.t("Turn on", "Bật"));
+        claudeRotateBtn.setVisibility(st.enabled ? View.VISIBLE : View.GONE);
+        claudeRotateBtn.setEnabled(!claudeBusy);
+        claudeCopyBtn.setVisibility(st.isOn() ? View.VISIBLE : View.GONE);
+        if (st.isOn()) {
+            claudeUrlView.setText(maskUrl(st.url));
+            claudeUrlView.setVisibility(View.VISIBLE);
+        } else {
+            claudeUrlView.setVisibility(View.GONE);
+        }
+
+        String text;
+        int color = Color.rgb(139, 148, 158);
+        if (!st.enabled) {
+            text = L10n.t("Off", "Đang tắt");
+        } else if (st.isOn()) {
+            text = L10n.t("On. Add this address as a custom connector in Claude.", "Đang bật. Thêm địa chỉ này làm connector tùy chỉnh trong Claude.");
+            color = Color.rgb(46, 160, 67);
+        } else if ("waiting".equals(st.state)) {
+            text = L10n.t("Waiting for Tailscale to connect...", "Đang chờ Tailscale kết nối...");
+        } else if ("starting".equals(st.state)) {
+            text = L10n.t("Opening the address...", "Đang mở địa chỉ...");
+        } else {
+            text = claudeErrorHint(st.error);
+            color = Color.rgb(219, 109, 40);
+        }
+        claudeStatusView.setText(text);
+        claudeStatusView.setTextColor(color);
+    }
+
+    private static String claudeErrorHint(String error) {
+        String e = error != null ? error : "";
+        if (e.startsWith("Funnel is not allowed")) {
+            return L10n.t("Tailscale Funnel is not allowed for this phone yet: add the funnel attribute in the Tailscale access controls, then turn this off and on.",
+                    "Tailscale chưa cho máy này dùng Funnel: thêm thuộc tính funnel trong Access controls của Tailscale, rồi tắt và bật lại mục này.");
+        }
+        if (e.startsWith("HTTPS certificates are off")) {
+            return L10n.t("Turn on HTTPS certificates in the Tailscale admin console (DNS page), then turn this off and on.",
+                    "Hãy bật HTTPS certificates trong trang quản trị Tailscale (mục DNS), rồi tắt và bật lại mục này.");
+        }
+        return L10n.t("Could not open the address: ", "Không mở được địa chỉ: ") + e;
+    }
+
+    /** Shows the start and end of the secret only; the copy button copies the whole address. */
+    static String maskUrl(String url) {
+        if (url == null) return "";
+        int start = url.indexOf('/', "https://".length());
+        int end = url.lastIndexOf("/mcp");
+        if (start < 0 || end <= start + 1) return url;
+        String secret = url.substring(start + 1, end);
+        if (secret.length() <= 8) return url;
+        return url.substring(0, start + 1) + secret.substring(0, 4) + "\u2026" + secret.substring(secret.length() - 4) + "/mcp";
+    }
+
+    private void confirmEnableClaude() {
+        DialogStyle.show(DialogStyle.builder(this)
+                .setTitle(L10n.t("Let Claude control", "Cho Claude điều khiển"))
+                .setMessage(L10n.t("This opens a private address on the internet through Tailscale Funnel. Anyone who has the address can run the PC commands, so only paste it into Claude. You can change the address or turn this off at any time.",
+                        "Mục này mở một địa chỉ riêng trên internet qua Tailscale Funnel. Ai có địa chỉ đều chạy được lệnh cho PC, nên chỉ dán nó vào Claude. Bạn có thể đổi địa chỉ hoặc tắt bất cứ lúc nào."))
+                .setPositiveButton(L10n.t("Turn on", "Bật"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        setClaudeAccess(true);
+                    }
+                })
+                .setNegativeButton(L10n.t("Cancel", "Hủy"), null), false);
+    }
+
+    private void confirmRotateClaude() {
+        DialogStyle.show(DialogStyle.builder(this)
+                .setTitle(L10n.t("Change address", "Đổi địa chỉ"))
+                .setMessage(L10n.t("Make a new address? The old one stops working right away, so update the connector in Claude with the new one.",
+                        "Tạo địa chỉ mới? Địa chỉ cũ ngừng hoạt động ngay, nên bạn cần cập nhật connector trong Claude bằng địa chỉ mới."))
+                .setPositiveButton(L10n.t("Change address", "Đổi địa chỉ"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        runClaudeChange(new ClaudeChange() {
+                            @Override
+                            public void run(ClaudeAccess a) throws IOException {
+                                a.rotate();
+                            }
+                        }, L10n.t("New address made", "Đã tạo địa chỉ mới"));
+                    }
+                })
+                .setNegativeButton(L10n.t("Cancel", "Hủy"), null), true);
+    }
+
+    private interface ClaudeChange {
+        void run(ClaudeAccess a) throws IOException;
+    }
+
+    private void setClaudeAccess(final boolean on) {
+        runClaudeChange(new ClaudeChange() {
+            @Override
+            public void run(ClaudeAccess a) throws IOException {
+                if (on) {
+                    a.enable();
+                } else {
+                    a.disable();
+                }
+            }
+        }, on ? L10n.t("Turned on", "Đã bật") : L10n.t("Turned off", "Đã tắt"));
+    }
+
+    private void runClaudeChange(final ClaudeChange change, final String doneText) {
+        final ClaudeAccess access = claudeAccess;
+        if (access == null || claudeBusy) {
+            return;
+        }
+        claudeBusy = true;
+        claudeToggleBtn.setEnabled(false);
+        claudeRotateBtn.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                try {
+                    change.run(access);
+                } catch (Exception e) {
+                    err = e.getMessage() != null ? e.getMessage() : e.toString();
+                }
+                final String error = err;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        claudeBusy = false;
+                        Toast.makeText(RemoteDevicesActivity.this, error == null ? doneText
+                                : L10n.t("Could not change it: ", "Không đổi được: ") + error, Toast.LENGTH_SHORT).show();
+                        updateViewState();
+                        // The address opens a few seconds after Tailscale accepts it.
+                        ui.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isFinishing()) updateViewState();
+                            }
+                        }, 3000);
+                    }
+                });
+            }
+        }, "pcdash-claude-access").start();
+    }
+
+    private void copyClaudeUrl() {
+        String url = claudeUrl;
+        if (url == null || url.isEmpty()) return;
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) return;
+        ClipData clip = ClipData.newPlainText("PCDash for Claude", url);
+        if (Build.VERSION.SDK_INT >= 24) {
+            // Keeps the address out of the clipboard preview (Android 13+ reads this flag).
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+            clip.getDescription().setExtras(extras);
+        }
+        cm.setPrimaryClip(clip);
+        Toast.makeText(this, L10n.t("Address copied", "Đã sao chép địa chỉ"), Toast.LENGTH_SHORT).show();
     }
 
     private Button makeStyledButton(String text, int fill, int stroke, int textColor) {
