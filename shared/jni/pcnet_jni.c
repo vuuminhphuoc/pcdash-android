@@ -17,6 +17,8 @@ extern char* PcnetDiagnostics(void);
 extern int PcnetBegin(char* cStateDir, char* cHostname, int cMode, char* cHost, int cHostPort, int cLocalPort);
 extern char* PcnetState(void);
 extern char* PcnetPeers(void);
+extern int PcnetMcpConfigure(int cEnabled, char* cSecret, char* cToken, int cLocalPort);
+extern char* PcnetMcpState(void);
 
 /*
  * vn.vuumi.pcdash.net.PcnetBridge JNI implementations
@@ -140,6 +142,39 @@ Java_vn_vuumi_pcdash_net_PcnetBridge_nativePeersJson(
     }
     jstring result = (*env)->NewStringUTF(env, peers);
     PcnetFreeCString(peers);
+    return result;
+}
+
+JNIEXPORT jint JNICALL
+Java_vn_vuumi_pcdash_net_PcnetBridge_nativeMcpConfigure(
+    JNIEnv* env, jclass clazz,
+    jboolean jEnabled, jstring jSecret, jstring jToken, jint jLocalPort) {
+
+    const char* secret = jSecret ? (*env)->GetStringUTFChars(env, jSecret, NULL) : NULL;
+    const char* token = jToken ? (*env)->GetStringUTFChars(env, jToken, NULL) : NULL;
+
+    int res = PcnetMcpConfigure(
+        jEnabled ? 1 : 0,
+        (char*)(secret ? secret : ""),
+        (char*)(token ? token : ""),
+        (int)jLocalPort
+    );
+
+    if (jSecret && secret) (*env)->ReleaseStringUTFChars(env, jSecret, secret);
+    if (jToken && token) (*env)->ReleaseStringUTFChars(env, jToken, token);
+
+    return (jint)res;
+}
+
+JNIEXPORT jstring JNICALL
+Java_vn_vuumi_pcdash_net_PcnetBridge_nativeMcpStateJson(
+    JNIEnv* env, jclass clazz) {
+    char* st = PcnetMcpState();
+    if (st == NULL) {
+        return NULL;
+    }
+    jstring result = (*env)->NewStringUTF(env, st);
+    PcnetFreeCString(st);
     return result;
 }
 

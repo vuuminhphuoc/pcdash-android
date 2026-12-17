@@ -127,6 +127,26 @@ public class PcnetBridge {
         return nativePeersJson();
     }
 
+    /**
+     * Turns the MCP endpoint for Claude ("Let Claude control") on or off. It is served over Tailscale Funnel
+     * by the host-mode node, at https://&lt;node&gt;.ts.net/&lt;secret&gt;/mcp, and calls the host API on
+     * 127.0.0.1:localPort with the given device token. Safe to call before the node is running.
+     */
+    public boolean mcpConfigure(boolean enabled, String secret, String token, int localPort) {
+        if (!isNativeAvailable()) {
+            return false;
+        }
+        return nativeMcpConfigure(enabled, secret != null ? secret : "", token != null ? token : "", localPort) == 0;
+    }
+
+    /** {"state":"off|waiting|starting|on|error","host":"&lt;node&gt;.ts.net","error":""} */
+    public String mcpStateJson() {
+        if (!isNativeAvailable()) {
+            return "{\"state\":\"error\",\"host\":\"\",\"error\":\"" + nativeUnavailableMessage() + "\"}";
+        }
+        return nativeMcpStateJson();
+    }
+
     public int getBoundPort() {
         return boundPort;
     }
@@ -144,4 +164,6 @@ public class PcnetBridge {
     private static native String nativeLastError();
     private static native String nativeDiagnostics();
     private static native String nativePeersJson();
+    private static native int nativeMcpConfigure(boolean enabled, String secret, String token, int localPort);
+    private static native String nativeMcpStateJson();
 }

@@ -31,6 +31,7 @@ public class DashService extends Service implements RemoteActionExecutor {
 
     private WebDashboard web;
     private RemoteHostController remoteController;
+    private volatile ClaudeAccess claudeAccess;
     private String remoteStartError = null;
     private PhoneMetricsCollector phoneCollector;
     private PcMetricsClient pcClient;
@@ -55,6 +56,10 @@ public class DashService extends Service implements RemoteActionExecutor {
 
         public RemoteHostController getRemoteHostController() {
             return remoteController;
+        }
+
+        public ClaudeAccess getClaudeAccess() {
+            return claudeAccess;
         }
 
         public CommandLog getCommandLog() {
@@ -158,9 +163,27 @@ public class DashService extends Service implements RemoteActionExecutor {
             remoteController = controller;
             final HostTailnet tailnet = controller.getHostTailnet();
             if (tailnet != null) {
+                final RemoteDeviceStore deviceStore = controller.deviceStore();
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
+                        // "Let Claude control": hand the saved settings to the node before it starts, so the
+                        // Funnel address opens as soon as Tailscale is connected.
+                        try {
+                            SecretCipher cipher = null;
+                            try {
+                                cipher = new AndroidSecretCipher();
+                            } catch (Throwable t) {
+                                Log.w(TAG, "Keystore unavailable for Claude access: " + t.getMessage());
+                            }
+                            ClaudeAccess access = new ClaudeAccess(
+                                    new ClaudeAccessPrefs(getSharedPreferences(ClaudeAccessPrefs.PREFS_NAME, MODE_PRIVATE)),
+                                    cipher, deviceStore, ClaudeAccessPrefs.endpoint(tailnet.getBridge()));
+                            access.apply();
+                            claudeAccess = access;
+                        } catch (Throwable t) {
+                            Log.w(TAG, "Claude access not started: " + t.getMessage());
+                        }
                         File tsnetDir = new File(getFilesDir(), "tsnet");
                         tailnet.begin(tsnetDir, "pcdash-host", vn.vuumi.pcdash.net.PcnetBridge.MODE_HOST_LISTEN, "", 8091, 8091);
                     }

@@ -93,7 +93,7 @@ jobs:
         run: |
           $tests = @(
             'test-build-toolchain', 'lint-ui-thread', 'lint-l10n',
-            'test-host-api', 'test-host-pairing', 'test-host-ui-model', 'test-host-update',
+            'test-host-api', 'test-host-pairing', 'test-host-ui-model', 'test-host-update', 'test-host-claude',
             'test-host-metrics', 'test-host-log-history', 'test-host-provisioning', 'test-host-quota', 'test-host-pcs',
             'test-remote-java', 'test-pairing-e2e', 'test-winremote', 'test-qr-roundtrip', 'test-agent-metrics'
           )
